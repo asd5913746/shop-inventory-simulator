@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shop Inventory Simulator</title>
+<style>
+:root{color-scheme:light dark;--accent:#087e80}
+*{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;margin:0;background:#f0f5f4;color:#183333}main{max-width:1120px;margin:auto;padding:28px 16px 64px}h1{margin:0;font-size:clamp(1.7rem,4vw,2.7rem)}h2{font-size:1.2rem;margin:0 0 12px}p{margin:.5rem 0 1rem}.panel{background:white;border:1px solid #d3e3e0;border-radius:12px;padding:20px;margin:18px 0}.inputs,.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:12px}label{display:flex;flex-direction:column;gap:5px;font-size:.87rem;font-weight:600}input{width:100%;padding:9px;border:1px solid #8eaaa7;border-radius:6px;font:inherit;background:white;color:#183333}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}button{background:var(--accent);color:white;border:none;border-radius:7px;padding:10px 17px;font:inherit;font-weight:650;cursor:pointer}button.secondary{background:#e2efed;color:#18514e}button:disabled{opacity:.55;cursor:not-allowed}.metric{padding:12px;background:#e9f5f3;border-radius:8px}.metric span{display:block;font-size:.85rem}.metric strong{font-size:1.35rem}.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:.88rem;white-space:nowrap}th,td{text-align:right;padding:10px;border-bottom:1px solid #d6e4e2}th:first-child,td:first-child{text-align:left}th{background:#e9f5f3}tr.shortage{background:#fff1da}small{color:#4d6766}#status{font-weight:600;color:#9d2c1d}
+@media(prefers-color-scheme:dark){body{background:#142525;color:#e2f1ef}.panel,input{background:#213636;color:#e2f1ef;border-color:#4f6866}.metric,th{background:#314c4b}th,td{border-color:#4f6866}tr.shortage{background:#604c2e}small{color:#a5bdba}#status{color:#ffc0a9}}
+</style>
+</head><body><main>
+<h1>Shop Inventory Simulator</h1><p>Explore how stock levels, supplier delays and changing customer demand affect a shop.</p>
+<section class="panel"><h2>Scenario settings</h2>
+<form id="scenario"><div class="inputs">
+<label>Opening stock (units)<input name="opening" type="number" min="0" max="100000" step="1" value="45" required></label>
+<label>Average daily demand<input name="demand" type="number" min="0" max="10000" step="1" value="12" required></label>
+<label>Demand fluctuation (%)<input name="volatility" type="number" min="0" max="100" step="1" value="35" required></label>
+<label>Reorder point<input name="point" type="number" min="0" max="100000" step="1" value="25" required></label>
+<label>Order-up-to target<input name="target" type="number" min="1" max="100000" step="1" value="70" required></label>
+<label>Supplier lead time (days)<input name="lead" type="number" min="1" max="365" step="1" value="3" required></label>
+<label>Selling price (per unit)<input name="price" type="number" min="0" max="100000" step=".01" value="3.50" required></label>
+<label>Unit purchase cost<input name="cost" type="number" min="0" max="100000" step=".01" value="1.80" required></label>
+<label>Simulation days<input name="days" type="number" min="1" max="365" step="1" value="30" required></label>
+<label>Random seed<input name="seed" type="number" min="0" max="4294967295" step="1" value="42" required></label>
+</div><div class="actions"><button type="submit">Run simulation</button><button type="button" class="secondary" id="export" disabled>Export CSV</button></div>
+<p id="status" role="status" aria-live="polite"></p></form></section>
+<section class="panel" aria-live="polite"><h2>Results</h2><div class="metrics" id="metrics"></div></section>
+<section class="panel"><h2>Daily inventory movements</h2><div class="scroll"><table><thead><tr><th>Day</th><th>Received</th><th>Demand</th><th>Sold</th><th>Lost sales</th><th>Ending stock</th><th>Ordered</th><th>On order</th><th>Revenue</th><th>Gross margin</th><th>Order spend</th></tr></thead><tbody id="daily"></tbody></table></div><p><small>Orders are placed at day end when stock plus outstanding orders reaches the reorder point. Arrivals occur at the start of their due day. Unfilled demand is lost, not backordered. Order spend is recorded when ordered. Gross margin excludes rent, wages, taxes and other overhead. All amounts are illustrative currency units.</small></p></section>
+</main><script>
+function simulate(p) {
+  let stock=p.opening, seed=p.seed>>>0, pending=[], rows=[];
+  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+  for(let day=1;day<=p.days;day++){
+    let received=0; pending=pending.filter(o=>{if(o.due===day){received+=o.qty;return false;}return true;});
+    stock+=received;
+    const demand=Math.max(0,Math.round(p.demand*(1+(rand()*2-1)*p.volatility/100)));
+    const sold=Math.min(stock,demand),lost=demand-sold; stock-=sold;
+    let ordered=0; const onOrder=pending.reduce((a,o)=>a+o.qty,0);
+    if(stock+onOrder<=p.point){ordered=Math.max(0,p.target-stock-onOrder);if(ordered)pending.push({due:day+p.lead,qty:ordered});}
+    rows.push({day,received,demand,sold,lost,stock,ordered,openOrders:pending.reduce((a,o)=>a+o.qty,0),revenue:sold*p.price,margin:sold*(p.price-p.cost),purchase:ordered*p.cost});
+  }
+  return rows;
+}
+const form=document.querySelector('#scenario'),status=document.querySelector('#status'),exportButton=document.querySelector('#export');
+const fmt=n=>(n/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+let rows=[];
+function run(){
+ const p=Object.fromEntries([...new FormData(form)].map(([key,val])=>[key,Number(val)]));
+ if(p.target<=p.point){status.textContent='Order-up-to target must exceed the reorder point.';rows=[];exportButton.disabled=true;document.querySelector('#metrics').replaceChildren();document.querySelector('#daily').replaceChildren();return;}
+ p.price=Math.round(p.price*100);p.cost=Math.round(p.cost*100);rows=simulate(p);
+ const sum=key=>rows.reduce((a,r)=>a+r[key],0);
+ const totalDemand=sum('demand'),sold=sum('sold'),lost=sum('lost');
+ const metrics=[['Units sold',sold],['Lost sales',lost],['Fill rate',totalDemand?(100*sold/totalDemand).toFixed(1)+'%':'N/A'],['Revenue',fmt(sum('revenue'))],['Gross margin',fmt(sum('margin'))],['Order spend',fmt(sum('purchase'))]];
+ document.querySelector('#metrics').innerHTML=metrics.map(([label,value])=>'<div class="metric"><span>'+label+'</span><strong>'+value+'</strong></div>').join('');
+ document.querySelector('#daily').innerHTML=rows.map(r=>'<tr class="'+(r.lost?'shortage':'')+'">'+[r.day,r.received,r.demand,r.sold,r.lost,r.stock,r.ordered,r.openOrders,fmt(r.revenue),fmt(r.margin),fmt(r.purchase)].map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('');
+ exportButton.disabled=false;status.textContent='Simulation complete. Seed '+p.seed+'.';
+}
+form.addEventListener('submit',e=>{e.preventDefault();run();});
+exportButton.addEventListener('click',()=>{
+ if(!rows.length)return;
+ const keys=['day','received','demand','sold','lost','stock','ordered','openOrders','revenue','margin','purchase'];
+ const lines=[keys.join(','),...rows.map(r=>keys.map(k=>['revenue','margin','purchase'].includes(k)?(r[k]/100).toFixed(2):r[k]).join(','))];
+ const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='inventory-simulation.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+run();
+</script></body></html>
